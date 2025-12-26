@@ -1,0 +1,1803 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local LocalPlayer = Players.LocalPlayer
+
+-- Rayfield UIライブラリの読み込み
+local Rayfield = loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
+
+-- 横一列の配置設定
+local rowConfig = {
+    spacing = 1.2,
+    heightOffset = 1,
+    forwardOffset = 4,
+    sidewaysOffset = 0,  -- 左右のオフセット（新規追加）
+    maxObjects = 20,
+    waveSpeed = 2.5,
+    baseAmplitude = 2,
+    distanceMultiplier = 0.4,
+    phaseOffset = 0.3,
+    xRotation = -45,
+    yRotation = 0,
+    zRotation = 90,
+    enabled = true,
+    smoothness = 0.6,
+    horizontalWaveAmount = 0.5,
+    targetPlayer = nil,
+    objectType = "FireworkSparkler", -- 現在選択中のオブジェクトタイプ
+    animationMode = "wave", -- "wave" or "tree" or "pentagram" or "heart" or "sphere" or "hexagram" or "manji" or "explosion" or "magic3d" or "grid" or "destroyer" or "icosahedron" or "radial"
+    treeRotationSpeed = 2,
+    treeHeightSpacing = 0.5,
+    treeTiltX = 0,
+    treeTiltZ = 0,
+    pentagramRotationSpeed = 1,
+    pentagramRadius = 5,
+    pentagramTilt = 0,
+    heartSize = 5,
+    heartRotationSpeed = 1,
+    heartTilt = 0,
+    sphereRadius = 5,
+    sphereRotationSpeed = 1,
+    hexagramRotationSpeed = 1,
+    hexagramRadius = 5,
+    hexagramTilt = 0,
+    manjiRotationSpeed = 1,
+    manjiSize = 5,
+    manjiTilt = 0,
+    explosionRadius = 10,
+    explosionSpeed = 2,
+    explosionChaos = 1,
+    magic3dRadius = 10,
+    magic3dRotationSpeed = 1,
+    magic3dLayers = 3,
+    magic3dComplexity = 2,
+    magic3dPulse = 1,
+    gridSize = 10,
+    gridSpacing = 2,
+    gridRotation = 0,
+    destroyerRadius = 15,
+    destroyerSpeed = 3,
+    destroyerChaos = 2,
+    icosahedronSize = 10,
+    icosahedronRotationSpeed = 1,
+    lookAtPlayer = false,
+    radialLength = 10, -- 放射状の長さ
+    radialAngleSpread = 360, -- 広がる角度範囲
+    radialRotationSpeed = 1, -- 放射状の回転速度
+    radialLayers = true, -- 3層レイヤー機能
+}
+
+-- 対応するオブジェクトタイプのリスト
+local objectTypes = {
+    "FireworkSparkler",
+    "GlassBoxGray",
+    "SpookyCandle5",
+    "PalletLightBrown",
+    "TetracubeI",
+    "MusicKeyboard",
+}
+
+local speed = 2
+local uiVisible = true
+
+-- オブジェクトを検索する関数（複数タイプ対応）
+local function findObjects(objectName)
+    local objects = {}
+    
+    for _, item in ipairs(workspace:GetDescendants()) do
+        if item:IsA("Model") and item.Name == objectName then
+            local alreadyAdded = false
+            for _, existingObj in ipairs(objects) do
+                if existingObj == item then
+                    alreadyAdded = true
+                    break
+                end
+            end
+            if not alreadyAdded then
+                table.insert(objects, item)
+            end
+        end
+    end
+    
+    table.sort(objects, function(a, b)
+        return a.Name < b.Name
+    end)
+    
+    return objects
+end
+
+local Objects = findObjects(rowConfig.objectType)
+
+local function CP()
+    local Part = Instance.new("Part")
+    Part.CanCollide = false
+    Part.Anchored = true
+    Part.Transparency = 1
+    Part.Size = Vector3.new(4, 1, 4)
+    Part.Parent = workspace
+    return Part
+end
+
+local function CBM(Part)
+    if not Part then return nil, nil end
+    
+    local existingBG = Part:FindFirstChildOfClass("BodyGyro")
+    local existingBP = Part:FindFirstChildOfClass("BodyPosition")
+    
+    if existingBG and existingBP then 
+        return existingBG, existingBP
+    end
+    
+    if existingBG then existingBG:Destroy() end
+    if existingBP then existingBP:Destroy() end
+    
+    local BP = Instance.new("BodyPosition")  
+    local BG = Instance.new("BodyGyro")  
+    
+    BP.P = 25000
+    BP.D = 800
+    BP.MaxForce = Vector3.new(1, 1, 1) * 1e10  
+    BP.Parent = Part  
+    
+    BG.P = 25000  
+    BG.D = 800  
+    BG.MaxTorque = Vector3.new(1, 1, 1) * 1e10  
+    BG.Parent = Part  
+    
+    return BG, BP
+end
+
+local function getPrimaryPart(model)
+    if model.PrimaryPart then
+        return model.PrimaryPart
+    end
+    
+    -- より多くのパーツ名に対応
+    local potentialParts = {"Handle", "Main", "Part", "Base", "Sparkler", "Firework", "Box", "Glass", "Center", "Core", "Candle", "Flame", "Wick", "Pallet", "Wood", "Cube", "Block", "Tetracube", "Keyboard", "Keys", "Piano"}
+    for _, partName in ipairs(potentialParts) do
+        local part = model:FindFirstChild(partName)
+        if part and part:IsA("BasePart") then
+            return part
+        end
+    end
+    
+    for _, child in ipairs(model:GetChildren()) do
+        if child:IsA("BasePart") then
+            return child
+        end
+    end
+    
+    return nil
+end
+
+local function createRowPoints(count)
+    local points = {}
+    
+    if count == 0 then return points end
+    
+    local halfCount = math.floor(count / 2)
+    local isOdd = count % 2 == 1
+    
+    local index = 1
+    
+    if isOdd then
+        points[index] = {
+            offsetX = 0,
+            part = CP(),
+            assignedObject = nil,
+            index = index,
+            baseOffsetX = 0,
+        }
+        index = index + 1
+    end
+    
+    for i = 1, halfCount do
+        local offset = i * rowConfig.spacing
+        
+        points[index] = {
+            offsetX = offset,
+            part = CP(),
+            assignedObject = nil,
+            index = index,
+            baseOffsetX = offset,
+        }
+        index = index + 1
+        
+        points[index] = {
+            offsetX = -offset,
+            part = CP(),
+            assignedObject = nil,
+            index = index,
+            baseOffsetX = -offset,
+        }
+        index = index + 1
+    end
+    
+    return points
+end
+
+local rowPoints = createRowPoints(math.min(#Objects, rowConfig.maxObjects))
+
+local function disableSystem()
+    for _, point in ipairs(rowPoints) do
+        if point.assignedObject and point.assignedObject.Pallet then
+            if point.assignedObject.BP then
+                point.assignedObject.BP:Destroy()
+                point.assignedObject.BP = nil
+            end
+            if point.assignedObject.BG then
+                point.assignedObject.BG:Destroy()
+                point.assignedObject.BG = nil
+            end
+            
+            for _, child in ipairs(point.assignedObject.Model:GetChildren()) do
+                if child:IsA("BasePart") then
+                    child.Anchored = true
+                    child.Velocity = Vector3.new(0, 0, 0)
+                    child.RotVelocity = Vector3.new(0, 0, 0)
+                end
+            end
+        end
+    end
+end
+
+local function enableSystem()
+    for _, point in ipairs(rowPoints) do
+        if point.assignedObject and point.assignedObject.Pallet then
+            for _, child in ipairs(point.assignedObject.Model:GetChildren()) do
+                if child:IsA("BasePart") then
+                    child.Anchored = false
+                end
+            end
+            
+            local BG, BP = CBM(point.assignedObject.Pallet)
+            point.assignedObject.BG = BG
+            point.assignedObject.BP = BP
+        end
+    end
+end
+
+local function getTargetCharacter()
+    if rowConfig.targetPlayer and rowConfig.targetPlayer.Character then
+        return rowConfig.targetPlayer.Character
+    elseif LocalPlayer.Character then
+        return LocalPlayer.Character
+    end
+    return nil
+end
+
+local function assignObjectsToPoints()
+    local assignedObjects = {}
+    
+    local character = getTargetCharacter()
+    if not character or not character:FindFirstChild("HumanoidRootPart") then
+        return assignedObjects
+    end
+    
+    local humanoidRootPart = character:FindFirstChild("HumanoidRootPart")
+    local torso = character:FindFirstChild("Torso") or character:FindFirstChild("UpperTorso")
+    
+    if not humanoidRootPart or not torso then
+        return assignedObjects
+    end
+    
+    local charCFrame = humanoidRootPart.CFrame
+    local rightVector = charCFrame.RightVector
+    local lookVector = charCFrame.LookVector
+    
+    local basePosition = torso.Position + 
+                         Vector3.new(0, rowConfig.heightOffset, 0) + 
+                         (lookVector * rowConfig.forwardOffset) +
+                         (rightVector * rowConfig.sidewaysOffset)
+    
+    for i = 1, math.min(#Objects, #rowPoints) do
+        local obj = Objects[i]
+        if obj and obj:IsA("Model") then
+            local primaryPart = getPrimaryPart(obj)
+            
+            if primaryPart then  
+                for _, child in ipairs(obj:GetChildren()) do  
+                    if child:IsA("BasePart") then  
+                        child.CanCollide = false
+                        child.CanTouch = false
+                        child.Anchored = false
+                    end  
+                end
+                
+                local BG, BP = CBM(primaryPart)  
+                
+                local initialPosition = basePosition + (rightVector * rowPoints[i].offsetX)
+                
+                local objTable = {  
+                    BG = BG,  
+                    BP = BP,  
+                    Pallet = primaryPart,
+                    Model = obj,
+                    RowIndex = i,
+                    offsetX = rowPoints[i].offsetX,
+                    baseOffsetX = rowPoints[i].baseOffsetX,
+                    index = rowPoints[i].index,
+                }  
+                
+                if BP then
+                    BP.Position = initialPosition
+                end
+                
+                if BG then
+                    local baseCFrame = CFrame.new(initialPosition)
+                    local _, playerYRot, _ = charCFrame:ToOrientation()
+                    baseCFrame = baseCFrame * CFrame.Angles(0, playerYRot + math.rad(rowConfig.yRotation), 0)
+                    baseCFrame = baseCFrame * CFrame.Angles(math.rad(rowConfig.xRotation), 0, 0)
+                    baseCFrame = baseCFrame * CFrame.Angles(0, 0, math.rad(rowConfig.zRotation))
+                    
+                    BG.CFrame = baseCFrame
+                end
+                
+                rowPoints[i].assignedObject = objTable
+                table.insert(assignedObjects, objTable)
+            end  
+        end
+    end
+    
+    return assignedObjects
+end
+
+local assignedObjects = assignObjectsToPoints()
+
+-- 新しいオブジェクトが追加された時の処理
+workspace.DescendantAdded:Connect(function(descendant)
+    if descendant:IsA("Model") and descendant.Name == rowConfig.objectType then
+        task.wait(0.5)
+        Objects = findObjects(rowConfig.objectType)
+        rowPoints = createRowPoints(math.min(#Objects, rowConfig.maxObjects))
+        assignedObjects = assignObjectsToPoints()
+    end
+end)
+
+local Window = Rayfield:CreateWindow({
+    Name = "Object Control",
+    LoadingTitle = "Loading...",
+    LoadingSubtitle = "by Script",
+    ConfigurationSaving = {Enabled = false},
+    Discord = {Enabled = false},
+    KeySystem = false,
+})
+
+local MainTab = Window:CreateTab("Main", 4483362458)
+local TokrawingsTab = Window:CreateTab("tokrawings", 4483362458)
+local TokrawingsSection = TokrawingsTab:CreateSection("Wing System")
+
+local TokrawingsInfo = TokrawingsTab:CreateParagraph({
+    Title = "Wing Controller",
+    Content = "Click the button below to load the Wing System in a separate window."
+})
+
+local LoadWingsButton = TokrawingsTab:CreateButton({
+    Name = "Load Wing System",
+    Callback = function()
+        loadstring(game:HttpGet('https://raw.githubusercontent.com/your-repo/wings.lua'))()
+        Rayfield:Notify({
+            Title = "Wing System",
+            Content = "Loading Wing Controller...",
+            Duration = 3,
+            Image = 4483362458,
+        })
+    end,
+})
+
+local Section0 = MainTab:CreateSection("System")
+
+local EnableToggle = MainTab:CreateToggle({
+    Name = "Enable",
+    CurrentValue = rowConfig.enabled,
+    Flag = "EnableToggle",
+    Callback = function(Value)
+        rowConfig.enabled = Value
+        if Value then
+            enableSystem()
+            Rayfield:Notify({Title = "Enabled", Content = "System ON", Duration = 2, Image = 4483362458})
+        else
+            disableSystem()
+            Rayfield:Notify({Title = "Disabled", Content = "System OFF", Duration = 2, Image = 4483362458})
+        end
+    end,
+})
+
+local ObjectTypeDropdown = MainTab:CreateDropdown({
+    Name = "Object Type",
+    Options = objectTypes,
+    CurrentOption = {rowConfig.objectType},
+    MultipleOptions = false,
+    Flag = "ObjectTypeDropdown",
+    Callback = function(Option)
+        rowConfig.objectType = Option[1]
+        Objects = findObjects(rowConfig.objectType)
+        rowPoints = createRowPoints(math.min(#Objects, rowConfig.maxObjects))
+        assignedObjects = assignObjectsToPoints()
+        Rayfield:Notify({Title = "Type Changed", Content = Option[1] .. " (" .. #Objects .. ")", Duration = 2, Image = 4483362458})
+    end,
+})
+
+local function getPlayerList()
+    local playerNames = {"Self"}
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer then
+            table.insert(playerNames, player.Name)
+        end
+    end
+    return playerNames
+end
+
+local PlayerDropdown = MainTab:CreateDropdown({
+    Name = "Target Player",
+    Options = getPlayerList(),
+    CurrentOption = {"Self"},
+    MultipleOptions = false,
+    Flag = "PlayerDropdown",
+    Callback = function(Option)
+        if Option[1] == "Self" then
+            rowConfig.targetPlayer = nil
+            Rayfield:Notify({Title = "Target", Content = "Self", Duration = 2, Image = 4483362458})
+        else
+            local targetPlayer = Players:FindFirstChild(Option[1])
+            if targetPlayer then
+                rowConfig.targetPlayer = targetPlayer
+                Rayfield:Notify({Title = "Target", Content = Option[1], Duration = 2, Image = 4483362458})
+            end
+        end
+        assignedObjects = assignObjectsToPoints()
+    end,
+})
+
+local RefreshPlayersButton = MainTab:CreateButton({
+    Name = "Refresh Players",
+    Callback = function()
+        PlayerDropdown:Refresh(getPlayerList())
+        Rayfield:Notify({Title = "Refreshed", Content = "Player list updated", Duration = 2, Image = 4483362458})
+    end,
+})
+
+local Section1 = MainTab:CreateSection("Position")
+
+local MaxObjectsSlider = MainTab:CreateSlider({
+    Name = "Max Objects",
+    Range = {2, 600},
+    Increment = 2,
+    CurrentValue = rowConfig.maxObjects,
+    Flag = "MaxObjectsSlider",
+    Callback = function(Value)
+        rowConfig.maxObjects = Value
+        rowPoints = createRowPoints(math.min(#Objects, rowConfig.maxObjects))
+        assignedObjects = assignObjectsToPoints()
+        Rayfield:Notify({Title = "Max Changed", Content = Value, Duration = 2, Image = 4483362458})
+    end,
+})
+
+local SpacingSlider = MainTab:CreateSlider({
+    Name = "Spacing",
+    Range = {0.1, 10},
+    Increment = 0.1,
+    CurrentValue = rowConfig.spacing,
+    Flag = "SpacingSlider",
+    Callback = function(Value)
+        rowConfig.spacing = Value
+        rowPoints = createRowPoints(math.min(#Objects, rowConfig.maxObjects))
+        assignedObjects = assignObjectsToPoints()
+    end,
+})
+
+local HeightSlider = MainTab:CreateSlider({
+    Name = "Height",
+    Range = {-50, 100},
+    Increment = 0.5,
+    CurrentValue = rowConfig.heightOffset,
+    Flag = "HeightSlider",
+    Callback = function(Value) rowConfig.heightOffset = Value end,
+})
+
+local ForwardSlider = MainTab:CreateSlider({
+    Name = "Forward",
+    Range = {-20, 30},
+    Increment = 0.5,
+    CurrentValue = rowConfig.forwardOffset,
+    Flag = "ForwardSlider",
+    Callback = function(Value) rowConfig.forwardOffset = Value end,
+})
+
+local SidewaysSlider = MainTab:CreateSlider({
+    Name = "Sideways",
+    Range = {-30, 30},
+    Increment = 0.5,
+    CurrentValue = rowConfig.sidewaysOffset,
+    Flag = "SidewaysSlider",
+    Callback = function(Value) rowConfig.sidewaysOffset = Value end,
+})
+
+local Section2 = MainTab:CreateSection("Animation")
+
+local AnimationModeDropdown = MainTab:CreateDropdown({
+    Name = "Animation Mode",
+    Options = {"wave", "tree", "pentagram", "heart", "sphere", "hexagram", "manji", "explosion", "magic3d", "grid", "destroyer", "icosahedron", "radial"},
+    CurrentOption = {rowConfig.animationMode},
+    MultipleOptions = false,
+    Flag = "AnimationModeDropdown",
+    Callback = function(Option)
+        rowConfig.animationMode = Option[1]
+        Rayfield:Notify({Title = "Mode Changed", Content = Option[1], Duration = 2, Image = 4483362458})
+    end,
+})
+
+local TreeRotationSpeedSlider = MainTab:CreateSlider({
+    Name = "Tree Rotation Speed",
+    Range = {0, 10},
+    Increment = 0.5,
+    CurrentValue = rowConfig.treeRotationSpeed,
+    Flag = "TreeRotationSpeedSlider",
+    Callback = function(Value) rowConfig.treeRotationSpeed = Value end,
+})
+
+local TreeHeightSpacingSlider = MainTab:CreateSlider({
+    Name = "Tree Height Spacing",
+    Range = {0.1, 5},
+    Increment = 0.1,
+    CurrentValue = rowConfig.treeHeightSpacing,
+    Flag = "TreeHeightSpacingSlider",
+    Callback = function(Value) rowConfig.treeHeightSpacing = Value end,
+})
+
+local TreeTiltXSlider = MainTab:CreateSlider({
+    Name = "Tree Tilt X (Forward/Back)",
+    Range = {-180, 180},
+    Increment = 5,
+    CurrentValue = rowConfig.treeTiltX,
+    Flag = "TreeTiltXSlider",
+    Callback = function(Value) rowConfig.treeTiltX = Value end,
+})
+
+local TreeTiltZSlider = MainTab:CreateSlider({
+    Name = "Tree Tilt Z (Left/Right)",
+    Range = {-180, 180},
+    Increment = 5,
+    CurrentValue = rowConfig.treeTiltZ,
+    Flag = "TreeTiltZSlider",
+    Callback = function(Value) rowConfig.treeTiltZ = Value end,
+})
+
+local PentagramRotationSpeedSlider = MainTab:CreateSlider({
+    Name = "Pentagram Rotation Speed",
+    Range = {0, 10},
+    Increment = 0.5,
+    CurrentValue = rowConfig.pentagramRotationSpeed,
+    Flag = "PentagramRotationSpeedSlider",
+    Callback = function(Value) rowConfig.pentagramRotationSpeed = Value end,
+})
+
+local PentagramRadiusSlider = MainTab:CreateSlider({
+    Name = "Pentagram Radius",
+    Range = {1, 100},
+    Increment = 1,
+    CurrentValue = rowConfig.pentagramRadius,
+    Flag = "PentagramRadiusSlider",
+    Callback = function(Value) rowConfig.pentagramRadius = Value end,
+})
+
+local PentagramTiltSlider = MainTab:CreateSlider({
+    Name = "Pentagram Tilt",
+    Range = {-180, 180},
+    Increment = 5,
+    CurrentValue = rowConfig.pentagramTilt,
+    Flag = "PentagramTiltSlider",
+    Callback = function(Value) rowConfig.pentagramTilt = Value end,
+})
+
+local HeartSizeSlider = MainTab:CreateSlider({
+    Name = "Heart Size",
+    Range = {1, 100},
+    Increment = 1,
+    CurrentValue = rowConfig.heartSize,
+    Flag = "HeartSizeSlider",
+    Callback = function(Value) rowConfig.heartSize = Value end,
+})
+
+local HeartRotationSpeedSlider = MainTab:CreateSlider({
+    Name = "Heart Rotation Speed",
+    Range = {0, 10},
+    Increment = 0.5,
+    CurrentValue = rowConfig.heartRotationSpeed,
+    Flag = "HeartRotationSpeedSlider",
+    Callback = function(Value) rowConfig.heartRotationSpeed = Value end,
+})
+
+local HeartTiltSlider = MainTab:CreateSlider({
+    Name = "Heart Tilt",
+    Range = {-180, 180},
+    Increment = 5,
+    CurrentValue = rowConfig.heartTilt,
+    Flag = "HeartTiltSlider",
+    Callback = function(Value) rowConfig.heartTilt = Value end,
+})
+
+local SphereRadiusSlider = MainTab:CreateSlider({
+    Name = "Sphere Radius",
+    Range = {1, 100},
+    Increment = 1,
+    CurrentValue = rowConfig.sphereRadius,
+    Flag = "SphereRadiusSlider",
+    Callback = function(Value) rowConfig.sphereRadius = Value end,
+})
+
+local SphereRotationSpeedSlider = MainTab:CreateSlider({
+    Name = "Sphere Rotation Speed",
+    Range = {0, 10},
+    Increment = 0.5,
+    CurrentValue = rowConfig.sphereRotationSpeed,
+    Flag = "SphereRotationSpeedSlider",
+    Callback = function(Value) rowConfig.sphereRotationSpeed = Value end,
+})
+
+local HexagramRotationSpeedSlider = MainTab:CreateSlider({
+    Name = "Hexagram Rotation Speed",
+    Range = {0, 10},
+    Increment = 0.5,
+    CurrentValue = rowConfig.hexagramRotationSpeed,
+    Flag = "HexagramRotationSpeedSlider",
+    Callback = function(Value) rowConfig.hexagramRotationSpeed = Value end,
+})
+
+local HexagramRadiusSlider = MainTab:CreateSlider({
+    Name = "Hexagram Radius",
+    Range = {1, 100},
+    Increment = 1,
+    CurrentValue = rowConfig.hexagramRadius,
+    Flag = "HexagramRadiusSlider",
+    Callback = function(Value) rowConfig.hexagramRadius = Value end,
+})
+
+local HexagramTiltSlider = MainTab:CreateSlider({
+    Name = "Hexagram Tilt",
+    Range = {-180, 180},
+    Increment = 5,
+    CurrentValue = rowConfig.hexagramTilt,
+    Flag = "HexagramTiltSlider",
+    Callback = function(Value) rowConfig.hexagramTilt = Value end,
+})
+
+local ManjiRotationSpeedSlider = MainTab:CreateSlider({
+    Name = "Manji Rotation Speed",
+    Range = {0, 10},
+    Increment = 0.5,
+    CurrentValue = rowConfig.manjiRotationSpeed,
+    Flag = "ManjiRotationSpeedSlider",
+    Callback = function(Value) rowConfig.manjiRotationSpeed = Value end,
+})
+
+local ManjiSizeSlider = MainTab:CreateSlider({
+    Name = "Manji Size",
+    Range = {1, 100},
+    Increment = 1,
+    CurrentValue = rowConfig.manjiSize,
+    Flag = "ManjiSizeSlider",
+    Callback = function(Value) rowConfig.manjiSize = Value end,
+})
+
+local ManjiTiltSlider = MainTab:CreateSlider({
+    Name = "Manji Tilt",
+    Range = {-180, 180},
+    Increment = 5,
+    CurrentValue = rowConfig.manjiTilt,
+    Flag = "ManjiTiltSlider",
+    Callback = function(Value) rowConfig.manjiTilt = Value end,
+})
+
+local ExplosionRadiusSlider = MainTab:CreateSlider({
+    Name = "Explosion Radius",
+    Range = {1, 100},
+    Increment = 1,
+    CurrentValue = rowConfig.explosionRadius,
+    Flag = "ExplosionRadiusSlider",
+    Callback = function(Value) rowConfig.explosionRadius = Value end,
+})
+
+local ExplosionSpeedSlider = MainTab:CreateSlider({
+    Name = "Explosion Speed",
+    Range = {0, 10},
+    Increment = 0.5,
+    CurrentValue = rowConfig.explosionSpeed,
+    Flag = "ExplosionSpeedSlider",
+    Callback = function(Value) rowConfig.explosionSpeed = Value end,
+})
+
+local ExplosionChaosSlider = MainTab:CreateSlider({
+    Name = "Explosion Chaos",
+    Range = {0, 5},
+    Increment = 0.1,
+    CurrentValue = rowConfig.explosionChaos,
+    Flag = "ExplosionChaosSlider",
+    Callback = function(Value) rowConfig.explosionChaos = Value end,
+})
+
+local Magic3dRadiusSlider = MainTab:CreateSlider({
+    Name = "Magic3D Radius",
+    Range = {1, 100},
+    Increment = 1,
+    CurrentValue = rowConfig.magic3dRadius,
+    Flag = "Magic3dRadiusSlider",
+    Callback = function(Value) rowConfig.magic3dRadius = Value end,
+})
+
+local Magic3dRotationSpeedSlider = MainTab:CreateSlider({
+    Name = "Magic3D Rotation Speed",
+    Range = {0, 10},
+    Increment = 0.5,
+    CurrentValue = rowConfig.magic3dRotationSpeed,
+    Flag = "Magic3dRotationSpeedSlider",
+    Callback = function(Value) rowConfig.magic3dRotationSpeed = Value end,
+})
+
+local Magic3dLayersSlider = MainTab:CreateSlider({
+    Name = "Magic3D Layers",
+    Range = {1, 10},
+    Increment = 1,
+    CurrentValue = rowConfig.magic3dLayers,
+    Flag = "Magic3dLayersSlider",
+    Callback = function(Value) rowConfig.magic3dLayers = Value end,
+})
+
+local Magic3dComplexitySlider = MainTab:CreateSlider({
+    Name = "Magic3D Complexity",
+    Range = {1, 5},
+    Increment = 1,
+    CurrentValue = rowConfig.magic3dComplexity,
+    Flag = "Magic3dComplexitySlider",
+    Callback = function(Value) rowConfig.magic3dComplexity = Value end,
+})
+
+local Magic3dPulseSlider = MainTab:CreateSlider({
+    Name = "Magic3D Pulse",
+    Range = {0, 3},
+    Increment = 0.1,
+    CurrentValue = rowConfig.magic3dPulse,
+    Flag = "Magic3dPulseSlider",
+    Callback = function(Value) rowConfig.magic3dPulse = Value end,
+})
+
+local GridSizeSlider = MainTab:CreateSlider({
+    Name = "Grid Size",
+    Range = {1, 50},
+    Increment = 1,
+    CurrentValue = rowConfig.gridSize,
+    Flag = "GridSizeSlider",
+    Callback = function(Value) rowConfig.gridSize = Value end,
+})
+
+local GridSpacingSlider = MainTab:CreateSlider({
+    Name = "Grid Spacing",
+    Range = {0.5, 10},
+    Increment = 0.5,
+    CurrentValue = rowConfig.gridSpacing,
+    Flag = "GridSpacingSlider",
+    Callback = function(Value) rowConfig.gridSpacing = Value end,
+})
+
+local GridRotationSlider = MainTab:CreateSlider({
+    Name = "Grid Rotation",
+    Range = {0, 360},
+    Increment = 5,
+    CurrentValue = rowConfig.gridRotation,
+    Flag = "GridRotationSlider",
+    Callback = function(Value) rowConfig.gridRotation = Value end,
+})
+
+local DestroyerRadiusSlider = MainTab:CreateSlider({
+    Name = "Destroyer Radius",
+    Range = {5, 100},
+    Increment = 1,
+    CurrentValue = rowConfig.destroyerRadius,
+    Flag = "DestroyerRadiusSlider",
+    Callback = function(Value) rowConfig.destroyerRadius = Value end,
+})
+
+local DestroyerSpeedSlider = MainTab:CreateSlider({
+    Name = "Destroyer Speed",
+    Range = {0, 10},
+    Increment = 0.5,
+    CurrentValue = rowConfig.destroyerSpeed,
+    Flag = "DestroyerSpeedSlider",
+    Callback = function(Value) rowConfig.destroyerSpeed = Value end,
+})
+
+local DestroyerChaosSlider = MainTab:CreateSlider({
+    Name = "Destroyer Chaos",
+    Range = {0, 5},
+    Increment = 0.1,
+    CurrentValue = rowConfig.destroyerChaos,
+    Flag = "DestroyerChaosSlider",
+    Callback = function(Value) rowConfig.destroyerChaos = Value end,
+})
+
+local IcosahedronSizeSlider = MainTab:CreateSlider({
+    Name = "Icosahedron Size",
+    Range = {1, 100},
+    Increment = 1,
+    CurrentValue = rowConfig.icosahedronSize,
+    Flag = "IcosahedronSizeSlider",
+    Callback = function(Value) rowConfig.icosahedronSize = Value end,
+})
+
+local IcosahedronRotationSpeedSlider = MainTab:CreateSlider({
+    Name = "Icosahedron Rotation Speed",
+    Range = {0, 10},
+    Increment = 0.5,
+    CurrentValue = rowConfig.icosahedronRotationSpeed,
+    Flag = "IcosahedronRotationSpeedSlider",
+    Callback = function(Value) rowConfig.icosahedronRotationSpeed = Value end,
+})
+
+local RadialLengthSlider = MainTab:CreateSlider({
+    Name = "Radial Length",
+    Range = {1, 100},
+    Increment = 1,
+    CurrentValue = rowConfig.radialLength,
+    Flag = "RadialLengthSlider",
+    Callback = function(Value) rowConfig.radialLength = Value end,
+})
+
+local RadialAngleSpreadSlider = MainTab:CreateSlider({
+    Name = "Radial Angle Spread",
+    Range = {0, 360},
+    Increment = 5,
+    CurrentValue = rowConfig.radialAngleSpread,
+    Flag = "RadialAngleSpreadSlider",
+    Callback = function(Value) rowConfig.radialAngleSpread = Value end,
+})
+
+local RadialRotationSpeedSlider = MainTab:CreateSlider({
+    Name = "Radial Rotation Speed",
+    Range = {0, 10},
+    Increment = 0.5,
+    CurrentValue = rowConfig.radialRotationSpeed,
+    Flag = "RadialRotationSpeedSlider",
+    Callback = function(Value) rowConfig.radialRotationSpeed = Value end,
+})
+
+local RadialLayersToggle = MainTab:CreateToggle({
+    Name = "Radial 3 Layers",
+    CurrentValue = rowConfig.radialLayers,
+    Flag = "RadialLayersToggle",
+    Callback = function(Value)
+        rowConfig.radialLayers = Value
+    end,
+})
+
+local Section3 = MainTab:CreateSection("Rotation")
+
+local LookAtPlayerToggle = MainTab:CreateToggle({
+    Name = "Look At Player",
+    CurrentValue = rowConfig.lookAtPlayer,
+    Flag = "LookAtPlayerToggle",
+    Callback = function(Value)
+        rowConfig.lookAtPlayer = Value
+    end,
+})
+
+local XRotationSlider = MainTab:CreateSlider({
+    Name = "X Rotation",
+    Range = {-180, 180},
+    Increment = 5,
+    CurrentValue = rowConfig.xRotation,
+    Flag = "XRotationSlider",
+    Callback = function(Value) rowConfig.xRotation = Value end,
+})
+
+local YRotationSlider = MainTab:CreateSlider({
+    Name = "Y Rotation",
+    Range = {-180, 180},
+    Increment = 5,
+    CurrentValue = rowConfig.yRotation,
+    Flag = "YRotationSlider",
+    Callback = function(Value) rowConfig.yRotation = Value end,
+})
+
+local ZRotationSlider = MainTab:CreateSlider({
+    Name = "Z Rotation",
+    Range = {-180, 180},
+    Increment = 5,
+    CurrentValue = rowConfig.zRotation,
+    Flag = "ZRotationSlider",
+    Callback = function(Value) rowConfig.zRotation = Value end,
+})
+
+local ResetRotationButton = MainTab:CreateButton({
+    Name = "Reset Rotation",
+    Callback = function()
+        rowConfig.xRotation = -45
+        rowConfig.yRotation = 0
+        rowConfig.zRotation = 90
+        XRotationSlider:Set(-45)
+        YRotationSlider:Set(0)
+        ZRotationSlider:Set(90)
+        Rayfield:Notify({Title = "Reset", Content = "Default rotation", Duration = 2, Image = 4483362458})
+    end,
+})
+
+local Section3 = MainTab:CreateSection("Wave")
+
+local WaveSpeedSlider = MainTab:CreateSlider({
+    Name = "Speed",
+    Range = {0, 10},
+    Increment = 0.5,
+    CurrentValue = rowConfig.waveSpeed,
+    Flag = "WaveSpeedSlider",
+    Callback = function(Value) rowConfig.waveSpeed = Value end,
+})
+
+local BaseAmplitudeSlider = MainTab:CreateSlider({
+    Name = "Amplitude",
+    Range = {0, 10},
+    Increment = 0.5,
+    CurrentValue = rowConfig.baseAmplitude,
+    Flag = "BaseAmplitudeSlider",
+    Callback = function(Value) rowConfig.baseAmplitude = Value end,
+})
+
+local DistanceMultiplierSlider = MainTab:CreateSlider({
+    Name = "Distance Mult",
+    Range = {0, 2},
+    Increment = 0.05,
+    CurrentValue = rowConfig.distanceMultiplier,
+    Flag = "DistanceMultiplierSlider",
+    Callback = function(Value) rowConfig.distanceMultiplier = Value end,
+})
+
+local PhaseOffsetSlider = MainTab:CreateSlider({
+    Name = "Phase Offset",
+    Range = {0, 2},
+    Increment = 0.1,
+    CurrentValue = rowConfig.phaseOffset,
+    Flag = "PhaseOffsetSlider",
+    Callback = function(Value) rowConfig.phaseOffset = Value end,
+})
+
+local HorizontalWaveSlider = MainTab:CreateSlider({
+    Name = "Horizontal Wave",
+    Range = {0, 2},
+    Increment = 0.1,
+    CurrentValue = rowConfig.horizontalWaveAmount,
+    Flag = "HorizontalWaveSlider",
+    Callback = function(Value) rowConfig.horizontalWaveAmount = Value end,
+})
+
+local SmoothnessSlider = MainTab:CreateSlider({
+    Name = "Smoothness",
+    Range = {0.1, 1},
+    Increment = 0.05,
+    CurrentValue = rowConfig.smoothness,
+    Flag = "SmoothnessSlider",
+    Callback = function(Value) rowConfig.smoothness = Value end,
+})
+
+local Section5 = MainTab:CreateSection("Other")
+
+local RefreshButton = MainTab:CreateButton({
+    Name = "Refresh Objects",
+    Callback = function()
+        Objects = findObjects(rowConfig.objectType)
+        rowPoints = createRowPoints(math.min(#Objects, rowConfig.maxObjects))
+        assignedObjects = assignObjectsToPoints()
+        Rayfield:Notify({Title = "Refreshed", Content = rowConfig.objectType .. ": " .. #Objects, Duration = 2, Image = 4483362458})
+    end,
+})
+
+local time = 0
+
+RunService.RenderStepped:Connect(function(dt)
+    if not rowConfig.enabled then
+        return
+    end
+    
+    local character = getTargetCharacter()
+    if not character or not character:FindFirstChild("HumanoidRootPart") then
+        return
+    end
+    
+    local torso = character:FindFirstChild("Torso") or character:FindFirstChild("UpperTorso")
+    local humanoidRootPart = character:FindFirstChild("HumanoidRootPart")
+    if not torso or not humanoidRootPart then
+        return
+    end
+    
+    time += dt * rowConfig.waveSpeed
+    
+    local charCFrame = humanoidRootPart.CFrame
+    local rightVector = charCFrame.RightVector
+    local lookVector = charCFrame.LookVector
+    
+    local basePosition = torso.Position + 
+                         Vector3.new(0, rowConfig.heightOffset, 0) + 
+                         (lookVector * rowConfig.forwardOffset) +
+                         (rightVector * rowConfig.sidewaysOffset)
+    
+    for i, point in ipairs(rowPoints) do
+        if point.assignedObject and point.assignedObject.BP and point.assignedObject.BG then
+            local obj = point.assignedObject
+            
+            if rowConfig.animationMode == "tree" then
+                -- ツリーモード：螺旋状に回転
+                local radius = math.abs(obj.baseOffsetX)
+                local heightIndex = obj.index
+                local angle = time * rowConfig.treeRotationSpeed + (heightIndex * 0.5)
+                
+                -- 基本的な螺旋の位置
+                local x = math.cos(angle) * radius
+                local z = math.sin(angle) * radius
+                local y = heightIndex * rowConfig.treeHeightSpacing
+                
+                -- ツリーの軸を傾ける（回転行列を適用）
+                local tiltRadX = math.rad(rowConfig.treeTiltX)
+                local tiltRadZ = math.rad(rowConfig.treeTiltZ)
+                
+                -- Z軸回転（左右の傾き）
+                local x1 = x * math.cos(tiltRadZ) - y * math.sin(tiltRadZ)
+                local y1 = x * math.sin(tiltRadZ) + y * math.cos(tiltRadZ)
+                local z1 = z
+                
+                -- X軸回転（前後の傾き）
+                local x2 = x1
+                local y2 = y1 * math.cos(tiltRadX) - z1 * math.sin(tiltRadX)
+                local z2 = y1 * math.sin(tiltRadX) + z1 * math.cos(tiltRadX)
+                
+                local finalPosition = basePosition + Vector3.new(x2, y2, z2)
+                
+                if point.part then
+                    point.part.Position = finalPosition
+                end
+                
+                obj.BP.Position = finalPosition
+                
+                local baseCFrame = CFrame.new(finalPosition)
+                local _, playerYRot, _ = charCFrame:ToOrientation()
+                baseCFrame = baseCFrame * CFrame.Angles(0, playerYRot + math.rad(rowConfig.yRotation), 0)
+                baseCFrame = baseCFrame * CFrame.Angles(math.rad(rowConfig.xRotation), 0, 0)
+                baseCFrame = baseCFrame * CFrame.Angles(0, 0, math.rad(rowConfig.zRotation))
+                
+                -- プレイヤーを向く設定
+                if rowConfig.lookAtPlayer then
+                    baseCFrame = CFrame.lookAt(finalPosition, humanoidRootPart.Position)
+                end
+                
+                local currentCFrame = obj.BG.CFrame
+                local interpolatedCFrame = currentCFrame:Lerp(baseCFrame, rowConfig.smoothness)
+                
+                obj.BG.CFrame = interpolatedCFrame
+            elseif rowConfig.animationMode == "radial" then
+                -- 放射状モード：中心から放射状に広がり回転
+                local totalObjects = #rowPoints
+                local index = obj.index - 1
+                
+                local x, y, z, angle
+                
+                if rowConfig.radialLayers then
+                    -- 3層レイヤーモード：異なる形状
+                    local objectsPerLayer = math.ceil(totalObjects / 3)
+                    local layerIndex = math.floor(index / objectsPerLayer)
+                    local posInLayer = index % objectsPerLayer
+                    local progressInLayer = posInLayer / objectsPerLayer
+                    
+                    -- 全体の回転
+                    local globalRotation = time * rowConfig.radialRotationSpeed
+                    
+                    if layerIndex == 0 then
+                        -- 一番上：星型（5つの頂点）
+                        local starPoints = 5
+                        local pointIndex = math.floor(progressInLayer * starPoints * 2)
+                        local isOuter = (pointIndex % 2 == 0)
+                        
+                        angle = (math.floor(pointIndex / 2) / starPoints) * 2 * math.pi + globalRotation
+                        local radius = isOuter and rowConfig.radialLength or rowConfig.radialLength * 0.5
+                        
+                        x = math.cos(angle) * radius
+                        z = math.sin(angle) * radius
+                        y = rowConfig.radialLength * 0.6
+                        
+                    elseif layerIndex == 1 then
+                        -- 真ん中：円形（均等配置）
+                        angle = progressInLayer * 2 * math.pi + globalRotation * 1.5
+                        local radius = rowConfig.radialLength * 0.8
+                        
+                        x = math.cos(angle) * radius
+                        z = math.sin(angle) * radius
+                        y = 0
+                        
+                    else
+                        -- 一番下：螺旋状
+                        angle = progressInLayer * 2 * math.pi * 2 + globalRotation * 0.5
+                        local radius = rowConfig.radialLength * (0.3 + progressInLayer * 0.5)
+                        
+                        x = math.cos(angle) * radius
+                        z = math.sin(angle) * radius
+                        y = -rowConfig.radialLength * 0.6
+                    end
+                else
+                    -- 通常の放射状モード
+                    local globalRotation = time * rowConfig.radialRotationSpeed
+                    
+                    local angleRange = math.rad(rowConfig.radialAngleSpread)
+                    local baseAngle = (index / totalObjects) * angleRange - (angleRange / 2)
+                    angle = baseAngle + globalRotation
+                    
+                    local seed = index * 12345
+                    local function seededRandom(s)
+                        s = (s * 9301 + 49297) % 233280
+                        return s / 233280, s
+                    end
+                    local rand = seededRandom(seed)
+                    
+                    local distance = rowConfig.radialLength * (0.3 + rand * 0.7)
+                    
+                    x = math.cos(angle) * distance
+                    z = math.sin(angle) * distance
+                    y = 0
+                end
+                
+                local finalPosition = basePosition + Vector3.new(x, y, z)
+                
+                if point.part then
+                    point.part.Position = finalPosition
+                end
+                
+                obj.BP.Position = finalPosition
+                
+                -- 放射方向を向く
+                local baseCFrame = CFrame.new(finalPosition)
+                local _, playerYRot, _ = charCFrame:ToOrientation()
+                baseCFrame = baseCFrame * CFrame.Angles(0, angle + playerYRot + math.rad(rowConfig.yRotation), 0)
+                baseCFrame = baseCFrame * CFrame.Angles(math.rad(rowConfig.xRotation), 0, 0)
+                baseCFrame = baseCFrame * CFrame.Angles(0, 0, math.rad(rowConfig.zRotation))
+                
+                -- プレイヤーを向く設定
+                if rowConfig.lookAtPlayer then
+                    baseCFrame = CFrame.lookAt(finalPosition, humanoidRootPart.Position)
+                end
+                
+                local currentCFrame = obj.BG.CFrame
+                local interpolatedCFrame = currentCFrame:Lerp(baseCFrame, rowConfig.smoothness)
+                
+                obj.BG.CFrame = interpolatedCFrame
+            elseif rowConfig.animationMode == "icosahedron" then
+                -- 正二十面体モード：12個の頂点と20個の面を持つ立体
+                local totalObjects = #rowPoints
+                local index = obj.index - 1
+                
+                -- 黄金比
+                local phi = (1 + math.sqrt(5)) / 2
+                
+                -- 正二十面体の12個の頂点座標
+                local vertices = {
+                    {0, 1, phi}, {0, -1, phi}, {0, 1, -phi}, {0, -1, -phi},
+                    {1, phi, 0}, {-1, phi, 0}, {1, -phi, 0}, {-1, -phi, 0},
+                    {phi, 0, 1}, {-phi, 0, 1}, {phi, 0, -1}, {-phi, 0, -1}
+                }
+                
+                -- 頂点を正規化
+                local function normalize(v)
+                    local len = math.sqrt(v[1]*v[1] + v[2]*v[2] + v[3]*v[3])
+                    return {v[1]/len, v[2]/len, v[3]/len}
+                end
+                
+                for i = 1, #vertices do
+                    vertices[i] = normalize(vertices[i])
+                end
+                
+                -- 全体の回転
+                local rotation = time * rowConfig.icosahedronRotationSpeed
+                
+                -- 頂点、辺、面の中心に配置
+                local vertexCount = 12
+                local edgeCount = 30
+                local objectsPerVertex = math.ceil(totalObjects / vertexCount)
+                
+                local vertexIndex = math.floor(index / objectsPerVertex) % vertexCount + 1
+                local offset = (index % objectsPerVertex) / objectsPerVertex
+                
+                -- 選択された頂点
+                local v = vertices[vertexIndex]
+                
+                -- サイズと回転を適用
+                local rotY = rotation
+                local rotX = rotation * 0.7
+                
+                local x = v[1]
+                local y = v[2]
+                local z = v[3]
+                
+                -- Y軸回転
+                local x1 = x * math.cos(rotY) - z * math.sin(rotY)
+                local z1 = x * math.sin(rotY) + z * math.cos(rotY)
+                
+                -- X軸回転
+                local y1 = y * math.cos(rotX) - z1 * math.sin(rotX)
+                local z2 = y * math.sin(rotX) + z1 * math.cos(rotX)
+                
+                -- スケール適用
+                x1 = x1 * rowConfig.icosahedronSize * (0.8 + offset * 0.4)
+                y1 = y1 * rowConfig.icosahedronSize * (0.8 + offset * 0.4)
+                z2 = z2 * rowConfig.icosahedronSize * (0.8 + offset * 0.4)
+                
+                local finalPosition = basePosition + Vector3.new(x1, y1, z2)
+                
+                if point.part then
+                    point.part.Position = finalPosition
+                end
+                
+                obj.BP.Position = finalPosition
+                
+                local baseCFrame = CFrame.new(finalPosition)
+                local _, playerYRot, _ = charCFrame:ToOrientation()
+                baseCFrame = baseCFrame * CFrame.Angles(0, playerYRot + math.rad(rowConfig.yRotation), 0)
+                baseCFrame = baseCFrame * CFrame.Angles(math.rad(rowConfig.xRotation), 0, 0)
+                baseCFrame = baseCFrame * CFrame.Angles(0, 0, math.rad(rowConfig.zRotation))
+                
+                -- プレイヤーを向く設定
+                if rowConfig.lookAtPlayer then
+                    baseCFrame = CFrame.lookAt(finalPosition, humanoidRootPart.Position)
+                end
+                
+                local currentCFrame = obj.BG.CFrame
+                local interpolatedCFrame = currentCFrame:Lerp(baseCFrame, rowConfig.smoothness)
+                
+                obj.BG.CFrame = interpolatedCFrame
+            elseif rowConfig.animationMode == "destroyer" then
+                -- デストロイヤーモード：破壊兵器のような配置
+                local totalObjects = #rowPoints
+                local index = obj.index - 1
+                
+                -- 3つのセクション：中央コア、回転砲台、外部防衛システム
+                local section = math.floor(index / (totalObjects / 3))
+                local posInSection = (index % (totalObjects / 3)) / (totalObjects / 3)
+                
+                local x, y, z
+                
+                if section == 0 then
+                    -- 中央コア：縦に並ぶ主砲
+                    local coreHeight = posInSection * rowConfig.destroyerRadius * 2
+                    local coreRotation = time * rowConfig.destroyerSpeed
+                    local coreRadius = rowConfig.destroyerRadius * 0.3
+                    
+                    x = math.cos(coreRotation + posInSection * math.pi * 2) * coreRadius
+                    z = math.sin(coreRotation + posInSection * math.pi * 2) * coreRadius
+                    y = coreHeight - rowConfig.destroyerRadius
+                    
+                elseif section == 1 then
+                    -- 回転砲台：円形に配置された砲塔
+                    local turretAngle = posInSection * 2 * math.pi + time * rowConfig.destroyerSpeed * 2
+                    local turretRadius = rowConfig.destroyerRadius * 0.6
+                    local turretLayer = math.floor(posInSection * 4)
+                    local layerHeight = turretLayer * rowConfig.destroyerRadius * 0.4
+                    
+                    -- 砲塔が外を向くように前に突き出す
+                    local extendDistance = rowConfig.destroyerRadius * 0.3 * math.sin(time * rowConfig.destroyerSpeed * 3 + posInSection * 10)
+                    
+                    x = math.cos(turretAngle) * (turretRadius + extendDistance)
+                    z = math.sin(turretAngle) * (turretRadius + extendDistance)
+                    y = layerHeight - rowConfig.destroyerRadius * 0.5
+                    
+                else
+                    -- 外部防衛システム：外周を高速回転する防衛網
+                    local defenseAngle = posInSection * 2 * math.pi - time * rowConfig.destroyerSpeed * 4
+                    local defenseRadius = rowConfig.destroyerRadius * (0.8 + math.sin(time * 2 + posInSection * 5) * 0.2)
+                    
+                    -- 防衛システムは上下に波打つ
+                    local waveHeight = math.sin(posInSection * math.pi * 6 + time * rowConfig.destroyerSpeed * 2) * rowConfig.destroyerRadius * 0.3
+                    
+                    x = math.cos(defenseAngle) * defenseRadius
+                    z = math.sin(defenseAngle) * defenseRadius
+                    y = waveHeight
+                end
+                
+                -- カオス効果でブレを追加
+                local chaos = rowConfig.destroyerChaos * 0.1
+                x = x + math.sin(time * 7 + index) * chaos
+                y = y + math.cos(time * 5 + index) * chaos
+                z = z + math.sin(time * 6 + index) * chaos
+                
+                local finalPosition = basePosition + Vector3.new(x, y, z)
+                
+                if point.part then
+                    point.part.Position = finalPosition
+                end
+                
+                obj.BP.Position = finalPosition
+                
+                -- 砲塔のように外側を向く
+                local lookAngle = math.atan2(z, x)
+                local tiltAngle = math.atan2(math.sqrt(x*x + z*z), y)
+                
+                local baseCFrame = CFrame.new(finalPosition)
+                baseCFrame = baseCFrame * CFrame.Angles(math.rad(rowConfig.xRotation), lookAngle + math.rad(rowConfig.yRotation), math.rad(rowConfig.zRotation))
+                
+                local currentCFrame = obj.BG.CFrame
+                local interpolatedCFrame = currentCFrame:Lerp(baseCFrame, rowConfig.smoothness)
+                
+                obj.BG.CFrame = interpolatedCFrame
+            elseif rowConfig.animationMode == "grid" then
+                -- グリッドモード：均一で綺麗な配置
+                local totalObjects = #rowPoints
+                local index = obj.index - 1
+                
+                -- グリッドのサイズを計算（正方形に近い形）
+                local gridWidth = math.ceil(math.sqrt(totalObjects))
+                local gridHeight = math.ceil(totalObjects / gridWidth)
+                
+                local row = math.floor(index / gridWidth)
+                local col = index % gridWidth
+                
+                -- 中心を原点にする
+                local offsetX = (col - (gridWidth - 1) / 2) * rowConfig.gridSpacing
+                local offsetZ = (row - (gridHeight - 1) / 2) * rowConfig.gridSpacing
+                
+                -- グリッド全体の回転を適用
+                local rotRad = math.rad(rowConfig.gridRotation + time * 10)
+                local x = offsetX * math.cos(rotRad) - offsetZ * math.sin(rotRad)
+                local z = offsetX * math.sin(rotRad) + offsetZ * math.cos(rotRad)
+                
+                -- 高さは波のように
+                local waveHeight = math.sin(row * 0.5 + col * 0.5 + time) * rowConfig.gridSize * 0.3
+                local y = waveHeight
+                
+                local finalPosition = basePosition + Vector3.new(x, y, z)
+                
+                if point.part then
+                    point.part.Position = finalPosition
+                end
+                
+                obj.BP.Position = finalPosition
+                
+                local baseCFrame = CFrame.new(finalPosition)
+                local _, playerYRot, _ = charCFrame:ToOrientation()
+                baseCFrame = baseCFrame * CFrame.Angles(0, playerYRot + math.rad(rowConfig.yRotation), 0)
+                baseCFrame = baseCFrame * CFrame.Angles(math.rad(rowConfig.xRotation), 0, 0)
+                baseCFrame = baseCFrame * CFrame.Angles(0, 0, math.rad(rowConfig.zRotation))
+                
+                local currentCFrame = obj.BG.CFrame
+                local interpolatedCFrame = currentCFrame:Lerp(baseCFrame, rowConfig.smoothness)
+                
+                obj.BG.CFrame = interpolatedCFrame
+            elseif rowConfig.animationMode == "magic3d" then
+                -- 3D魔法陣モード：複数の円が回転する立体的な魔法陣
+                local totalObjects = #rowPoints
+                local index = obj.index - 1
+                
+                -- 複雑さに応じてリングを増やす
+                local totalRings = rowConfig.magic3dLayers * rowConfig.magic3dComplexity
+                local objectsPerRing = math.ceil(totalObjects / totalRings)
+                local ringIndex = math.floor(index / objectsPerRing)
+                local positionInRing = index % objectsPerRing
+                
+                -- リングの種類（水平、垂直、斜め）
+                local ringType = ringIndex % 3
+                local layerIndex = math.floor(ringIndex / 3)
+                
+                -- パルス効果
+                local pulse = 1 + math.sin(time * 3 + ringIndex) * rowConfig.magic3dPulse * 0.2
+                
+                -- 各リングの回転速度（異なる速度）
+                local rotationSpeed = rowConfig.magic3dRotationSpeed * (1 + ringIndex * 0.2)
+                if ringIndex % 2 == 1 then
+                    rotationSpeed = -rotationSpeed
+                end
+                local rotation = time * rotationSpeed
+                
+                local angle = (positionInRing / objectsPerRing) * 2 * math.pi + rotation
+                local radius = rowConfig.magic3dRadius * pulse
+                
+                local x, y, z
+                
+                if ringType == 0 then
+                    -- 水平リング
+                    local height = (layerIndex - (rowConfig.magic3dLayers - 1) / 2) * (rowConfig.magic3dRadius * 0.6)
+                    x = math.cos(angle) * radius * (0.6 + 0.4 * layerIndex / rowConfig.magic3dLayers)
+                    z = math.sin(angle) * radius * (0.6 + 0.4 * layerIndex / rowConfig.magic3dLayers)
+                    y = height
+                elseif ringType == 1 then
+                    -- 垂直リング（縦方向）
+                    x = math.cos(angle) * radius * 0.7
+                    y = math.sin(angle) * radius * 0.7
+                    z = layerIndex * (rowConfig.magic3dRadius * 0.3)
+                else
+                    -- 斜めリング
+                    local tilt = math.pi / 4 + (layerIndex * math.pi / 8)
+                    x = math.cos(angle) * radius * 0.8
+                    y = math.sin(angle) * math.cos(tilt) * radius * 0.8
+                    z = math.sin(angle) * math.sin(tilt) * radius * 0.8
+                end
+                
+                local finalPosition = basePosition + Vector3.new(x, y, z)
+                
+                if point.part then
+                    point.part.Position = finalPosition
+                end
+                
+                obj.BP.Position = finalPosition
+                
+                -- 中心を向くように回転 + 自転
+                local lookAtCenter = CFrame.lookAt(finalPosition, basePosition)
+                local spinRotation = time * 5 * rotationSpeed
+                local baseCFrame = lookAtCenter * CFrame.Angles(math.rad(rowConfig.xRotation), math.rad(rowConfig.yRotation + spinRotation), math.rad(rowConfig.zRotation))
+                
+                local currentCFrame = obj.BG.CFrame
+                local interpolatedCFrame = currentCFrame:Lerp(baseCFrame, rowConfig.smoothness)
+                
+                obj.BG.CFrame = interpolatedCFrame
+            elseif rowConfig.animationMode == "explosion" then
+                -- 爆発モード：ランダムな方向に飛び散る
+                local index = obj.index - 1
+                
+                -- 各オブジェクトに固有のランダム方向を生成（シード値を使用）
+                local seed = index * 12345
+                local function seededRandom(s)
+                    s = (s * 9301 + 49297) % 233280
+                    return s / 233280, s
+                end
+                
+                local rand1, newSeed = seededRandom(seed)
+                local rand2, newSeed2 = seededRandom(newSeed)
+                local rand3 = seededRandom(newSeed2)
+                
+                -- ランダムな方向ベクトル
+                local theta = rand1 * 2 * math.pi
+                local phi = rand2 * math.pi
+                local chaos = rand3 * rowConfig.explosionChaos
+                
+                -- 時間による距離の変化（パルス効果）
+                local pulseDistance = math.abs(math.sin(time * rowConfig.explosionSpeed)) * rowConfig.explosionRadius
+                
+                -- ランダムな方向に飛ぶ
+                local x = math.sin(phi) * math.cos(theta) * (pulseDistance + chaos)
+                local y = math.cos(phi) * (pulseDistance + chaos)
+                local z = math.sin(phi) * math.sin(theta) * (pulseDistance + chaos)
+                
+                local finalPosition = basePosition + Vector3.new(x, y, z)
+                
+                if point.part then
+                    point.part.Position = finalPosition
+                end
+                
+                obj.BP.Position = finalPosition
+                
+                -- ランダムな回転も追加
+                local rotX = rand1 * 360
+                local rotY = rand2 * 360
+                local rotZ = rand3 * 360
+                
+                local baseCFrame = CFrame.new(finalPosition)
+                local _, playerYRot, _ = charCFrame:ToOrientation()
+                baseCFrame = baseCFrame * CFrame.Angles(0, playerYRot + math.rad(rowConfig.yRotation + rotY * time), 0)
+                baseCFrame = baseCFrame * CFrame.Angles(math.rad(rowConfig.xRotation + rotX * time), 0, 0)
+                baseCFrame = baseCFrame * CFrame.Angles(0, 0, math.rad(rowConfig.zRotation + rotZ * time))
+                
+                local currentCFrame = obj.BG.CFrame
+                local interpolatedCFrame = currentCFrame:Lerp(baseCFrame, rowConfig.smoothness)
+                
+                obj.BG.CFrame = interpolatedCFrame
+            elseif rowConfig.animationMode == "manji" then
+                -- 卍モード：卍の形に配置
+                local totalObjects = #rowPoints
+                local index = obj.index - 1
+                
+                -- 全体の回転
+                local globalRotation = time * rowConfig.manjiRotationSpeed
+                
+                -- 卍は4つの腕から構成され、各腕は2つのセグメント（直線部分と曲がり部分）
+                local objectsPerArm = totalObjects / 4
+                local armIndex = math.floor(index / objectsPerArm)
+                local positionInArm = (index % objectsPerArm) / objectsPerArm
+                
+                -- 各腕の角度
+                local armAngle = (armIndex * math.pi / 2) + globalRotation
+                
+                local x, z
+                local armLength = rowConfig.manjiSize * 0.6
+                local hookLength = rowConfig.manjiSize * 0.4
+                
+                if positionInArm < 0.6 then
+                    -- メインの直線部分（中心から外へ）
+                    local dist = (positionInArm / 0.6) * armLength
+                    x = math.cos(armAngle) * dist
+                    z = math.sin(armAngle) * dist
+                else
+                    -- 先端の曲がり部分（時計回りに90度）
+                    local hookProgress = (positionInArm - 0.6) / 0.4
+                    local hookDist = hookProgress * hookLength
+                    
+                    -- 時計回りに曲がる = 角度を -90度
+                    local hookAngle = armAngle - math.pi / 2
+                    
+                    x = math.cos(armAngle) * armLength + math.cos(hookAngle) * hookDist
+                    z = math.sin(armAngle) * armLength + math.sin(hookAngle) * hookDist
+                end
+                
+                local y = 0
+                
+                -- 卍の傾きを適用
+                local tiltRad = math.rad(rowConfig.manjiTilt)
+                local x_tilted = x
+                local y_tilted = y * math.cos(tiltRad) - z * math.sin(tiltRad)
+                local z_tilted = y * math.sin(tiltRad) + z * math.cos(tiltRad)
+                
+                local finalPosition = basePosition + Vector3.new(x_tilted, y_tilted, z_tilted)
+                
+                if point.part then
+                    point.part.Position = finalPosition
+                end
+                
+                obj.BP.Position = finalPosition
+                
+                local baseCFrame = CFrame.new(finalPosition)
+                local _, playerYRot, _ = charCFrame:ToOrientation()
+                baseCFrame = baseCFrame * CFrame.Angles(0, playerYRot + math.rad(rowConfig.yRotation), 0)
+                baseCFrame = baseCFrame * CFrame.Angles(math.rad(rowConfig.xRotation), 0, 0)
+                baseCFrame = baseCFrame * CFrame.Angles(0, 0, math.rad(rowConfig.zRotation))
+                
+                local currentCFrame = obj.BG.CFrame
+                local interpolatedCFrame = currentCFrame:Lerp(baseCFrame, rowConfig.smoothness)
+                
+                obj.BG.CFrame = interpolatedCFrame
+            elseif rowConfig.animationMode == "hexagram" then
+                -- 六芒星モード：2つの三角形を重ねた星型
+                local totalObjects = #rowPoints
+                local index = obj.index - 1
+                
+                -- 全体の回転
+                local globalRotation = time * rowConfig.hexagramRotationSpeed
+                
+                -- 六芒星は2つの正三角形（上向きと下向き）で構成
+                -- 6つの頂点 + 12の交点を作る
+                local halfObjects = math.floor(totalObjects / 2)
+                local isFirstTriangle = index < halfObjects
+                
+                local triangleIndex = isFirstTriangle and index or (index - halfObjects)
+                local triangleObjects = isFirstTriangle and halfObjects or (totalObjects - halfObjects)
+                
+                -- 三角形の辺を描く（3辺×各辺に沿って配置）
+                local objectsPerEdge = triangleObjects / 3
+                local edgeIndex = math.floor(triangleIndex / objectsPerEdge) % 3
+                local t = (triangleIndex % objectsPerEdge) / objectsPerEdge
+                
+                -- 三角形の頂点の位置
+                local rotation = isFirstTriangle and 0 or math.pi -- 下向き三角形は180度回転
+                local vertices = {}
+                for i = 0, 2 do
+                    local angle = (i * 2 * math.pi / 3) + rotation - (math.pi / 2) + globalRotation
+                    vertices[i] = {
+                        x = math.cos(angle) * rowConfig.hexagramRadius,
+                        z = math.sin(angle) * rowConfig.hexagramRadius
+                    }
+                end
+                
+                -- 開始点と終了点
+                local startVertex = vertices[edgeIndex]
+                local endVertex = vertices[(edgeIndex + 1) % 3]
+                
+                -- 線形補間
+                local x = startVertex.x + (endVertex.x - startVertex.x) * t
+                local z = startVertex.z + (endVertex.z - startVertex.z) * t
+                local y = 0
+                
+                -- 六芒星の傾きを適用
+                local tiltRad = math.rad(rowConfig.hexagramTilt)
+                local x_tilted = x
+                local y_tilted = y * math.cos(tiltRad) - z * math.sin(tiltRad)
+                local z_tilted = y * math.sin(tiltRad) + z * math.cos(tiltRad)
+                
+                local finalPosition = basePosition + Vector3.new(x_tilted, y_tilted, z_tilted)
+                
+                if point.part then
+                    point.part.Position = finalPosition
+                end
+                
+                obj.BP.Position = finalPosition
+                
+                local baseCFrame = CFrame.new(finalPosition)
+                local _, playerYRot, _ = charCFrame:ToOrientation()
+                baseCFrame = baseCFrame * CFrame.Angles(0, playerYRot + math.rad(rowConfig.yRotation), 0)
+                baseCFrame = baseCFrame * CFrame.Angles(math.rad(rowConfig.xRotation), 0, 0)
+                baseCFrame = baseCFrame * CFrame.Angles(0, 0, math.rad(rowConfig.zRotation))
+                
+                local currentCFrame = obj.BG.CFrame
+                local interpolatedCFrame = currentCFrame:Lerp(baseCFrame, rowConfig.smoothness)
+                
+                obj.BG.CFrame = interpolatedCFrame
+            elseif rowConfig.animationMode == "sphere" then
+                -- 球体モード：完全な球体に配置
+                local totalObjects = #rowPoints
+                local index = obj.index - 1
+                
+                -- フィボナッチ球体配置（均等に分散）
+                local phi = math.pi * (3 - math.sqrt(5))  -- 黄金角
+                local y = 1 - (index / (totalObjects - 1)) * 2  -- -1から1まで
+                local radiusAtY = math.sqrt(1 - y * y)
+                
+                local theta = phi * index + (time * rowConfig.sphereRotationSpeed)
+                
+                local x = math.cos(theta) * radiusAtY * rowConfig.sphereRadius
+                local z = math.sin(theta) * radiusAtY * rowConfig.sphereRadius
+                local yPos = y * rowConfig.sphereRadius
+                
+                local finalPosition = basePosition + Vector3.new(x, yPos, z)
+                
+                if point.part then
+                    point.part.Position = finalPosition
+                end
+                
+                obj.BP.Position = finalPosition
+                
+                local baseCFrame = CFrame.new(finalPosition)
+                local _, playerYRot, _ = charCFrame:ToOrientation()
+                baseCFrame = baseCFrame * CFrame.Angles(0, playerYRot + math.rad(rowConfig.yRotation), 0)
+                baseCFrame = baseCFrame * CFrame.Angles(math.rad(rowConfig.xRotation), 0, 0)
+                baseCFrame = baseCFrame * CFrame.Angles(0, 0, math.rad(rowConfig.zRotation))
+                
+                local currentCFrame = obj.BG.CFrame
+                local interpolatedCFrame = currentCFrame:Lerp(baseCFrame, rowConfig.smoothness)
+                
+                obj.BG.CFrame = interpolatedCFrame
+            elseif rowConfig.animationMode == "heart" then
+                -- ハートモード：ハート型に配置
+                local totalObjects = #rowPoints
+                local index = obj.index - 1
+                
+                -- 全体の回転
+                local globalRotation = time * rowConfig.heartRotationSpeed
+                
+                -- ハート型の parametric equation
+                -- x = 16*sin(t)^3
+                -- y = 13*cos(t) - 5*cos(2t) - 2*cos(3t) - cos(4t)
+                local t = (index / totalObjects) * 2 * math.pi + globalRotation
+                
+                local x = 16 * math.pow(math.sin(t), 3) * (rowConfig.heartSize / 20)
+                local y = (13 * math.cos(t) - 5 * math.cos(2*t) - 2 * math.cos(3*t) - math.cos(4*t)) * (rowConfig.heartSize / 20)
+                local z = 0
+                
+                -- ハートの傾きを適用
+                local tiltRad = math.rad(rowConfig.heartTilt)
+                local x_tilted = x
+                local y_tilted = y * math.cos(tiltRad) - z * math.sin(tiltRad)
+                local z_tilted = y * math.sin(tiltRad) + z * math.cos(tiltRad)
+                
+                local finalPosition = basePosition + Vector3.new(x_tilted, y_tilted, z_tilted)
+                
+                if point.part then
+                    point.part.Position = finalPosition
+                end
+                
+                obj.BP.Position = finalPosition
+                
+                local baseCFrame = CFrame.new(finalPosition)
+                local _, playerYRot, _ = charCFrame:ToOrientation()
+                baseCFrame = baseCFrame * CFrame.Angles(0, playerYRot + math.rad(rowConfig.yRotation), 0)
+                baseCFrame = baseCFrame * CFrame.Angles(math.rad(rowConfig.xRotation), 0, 0)
+                baseCFrame = baseCFrame * CFrame.Angles(0, 0, math.rad(rowConfig.zRotation))
+                
+                local currentCFrame = obj.BG.CFrame
+                local interpolatedCFrame = currentCFrame:Lerp(baseCFrame, rowConfig.smoothness)
+                
+                obj.BG.CFrame = interpolatedCFrame
+            elseif rowConfig.animationMode == "pentagram" then
+                -- 五芒星モード：5つの頂点を結ぶ星型
+                local totalObjects = #rowPoints
+                local index = obj.index - 1
+                
+                -- 全体の回転
+                local globalRotation = time * rowConfig.pentagramRotationSpeed
+                
+                -- 五芒星の5つの頂点（円周上の点）
+                local vertices = {}
+                for i = 0, 4 do
+                    local angle = (i * 2 * math.pi / 5) - (math.pi / 2) + globalRotation
+                    vertices[i] = {
+                        x = math.cos(angle) * rowConfig.pentagramRadius,
+                        z = math.sin(angle) * rowConfig.pentagramRadius
+                    }
+                end
+                
+                -- 星型を描く順序: 0→2→4→1→3→0
+                local starPath = {
+                    {from = 0, to = 2},
+                    {from = 2, to = 4},
+                    {from = 4, to = 1},
+                    {from = 1, to = 3},
+                    {from = 3, to = 0}
+                }
+                
+                -- 各辺に配置するオブジェクト数
+                local objectsPerEdge = totalObjects / 5
+                
+                -- どの辺上にいるか
+                local edgeIndex = math.floor(index / objectsPerEdge) % 5
+                local t = (index % objectsPerEdge) / objectsPerEdge
+                
+                -- 現在の辺の開始点と終了点
+                local edge = starPath[edgeIndex + 1]
+                local startVertex = vertices[edge.from]
+                local endVertex = vertices[edge.to]
+                
+                -- 線形補間で位置を計算
+                local x = startVertex.x + (endVertex.x - startVertex.x) * t
+                local z = startVertex.z + (endVertex.z - startVertex.z) * t
+                local y = 0
+                
+                -- 五芒星の傾きを適用
+                local tiltRad = math.rad(rowConfig.pentagramTilt)
+                local x_tilted = x
+                local y_tilted = y * math.cos(tiltRad) - z * math.sin(tiltRad)
+                local z_tilted = y * math.sin(tiltRad) + z * math.cos(tiltRad)
+                
+                local finalPosition = basePosition + Vector3.new(x_tilted, y_tilted, z_tilted)
+                
+                if point.part then
+                    point.part.Position = finalPosition
+                end
+                
+                obj.BP.Position = finalPosition
+                
+                local baseCFrame = CFrame.new(finalPosition)
+                local _, playerYRot, _ = charCFrame:ToOrientation()
+                baseCFrame = baseCFrame * CFrame.Angles(0, playerYRot + math.rad(rowConfig.yRotation), 0)
+                baseCFrame = baseCFrame * CFrame.Angles(math.rad(rowConfig.xRotation), 0, 0)
+                baseCFrame = baseCFrame * CFrame.Angles(0, 0, math.rad(rowConfig.zRotation))
+                
+                local currentCFrame = obj.BG.CFrame
+                local interpolatedCFrame = currentCFrame:Lerp(baseCFrame, rowConfig.smoothness)
+                
+                obj.BG.CFrame = interpolatedCFrame
+            else
+                -- 波モード（既存の動き）
+                local distanceFromCenter = math.abs(obj.baseOffsetX)
+                local amplitude = rowConfig.baseAmplitude + (distanceFromCenter * rowConfig.distanceMultiplier)
+                
+                local phase = time + (obj.index * rowConfig.phaseOffset)
+                local waveValue = math.sin(phase)
+                local waveMovement = waveValue * amplitude
+                
+                local horizontalOffset = obj.baseOffsetX
+                if obj.baseOffsetX ~= 0 then
+                    local horizontalShrink = waveValue * rowConfig.horizontalWaveAmount
+                    local sign = obj.baseOffsetX > 0 and 1 or -1
+                    horizontalOffset = obj.baseOffsetX - (sign * math.abs(obj.baseOffsetX) * horizontalShrink)
+                end
+                
+                local targetPosition = basePosition + (rightVector * horizontalOffset)
+                local finalPosition = targetPosition + Vector3.new(0, waveMovement, 0)
+                
+                if point.part then
+                    point.part.Position = finalPosition
+                end
+                
+                obj.BP.Position = finalPosition
+                
+                local baseCFrame = CFrame.new(finalPosition)
+                local _, playerYRot, _ = charCFrame:ToOrientation()
+                baseCFrame = baseCFrame * CFrame.Angles(0, playerYRot + math.rad(rowConfig.yRotation), 0)
+                baseCFrame = baseCFrame * CFrame.Angles(math.rad(rowConfig.xRotation), 0, 0)
+                baseCFrame = baseCFrame * CFrame.Angles(0, 0, math.rad(rowConfig.zRotation))
+                
+                local currentCFrame = obj.BG.CFrame
+                local interpolatedCFrame = currentCFrame:Lerp(baseCFrame, rowConfig.smoothness)
+                
+                obj.BG.CFrame = interpolatedCFrame
+            end
+        end
+    end
+end)
+
+Rayfield:Notify({
+    Title = "System Started",
+    Content = rowConfig.objectType .. " x " .. #Objects,
+    Duration = 3,
+    Image = 4483362458,
+})
+
+print("Multi-Object System Started")
+print("Type: " .. rowConfig.objectType)
+print("Found: " .. #Objects)
+print("Assigned: " .. #assignedObjects)
